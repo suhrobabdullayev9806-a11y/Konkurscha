@@ -2028,10 +2028,34 @@ async def keep_alive() -> None:
         await asyncio.sleep(600)
 
 
-async def main() -> None:
+async def init_with_retry(bot: Bot, dp: Dispatcher) -> None:
+    """Baza, getMe va webhook — xato bo'lsa jarayon o'chmaydi, qayta urinadi (restart tsiklisiz)."""
     global BOT_USERNAME, BOT_HAS_MAIN_APP
-    if not BOT_TOKEN or not DATABASE_URL:
-        raise SystemExit("BOT_TOKEN va DATABASE_URL o'zgaruvchilari kerak!")
+    delay = 5
+    while True:
+        try:
+            if db.pool is None:
+                await connect_db_with_retry()
+                await load_admin_extras()
+            me = await bot.get_me()
+            BOT_USERNAME = me.username
+            BOT_HAS_MAIN_APP = bool(getattr(me, "has_main_web_app", False))
+            log.info("Bot: @%s | asosiy Mini App: %s | short: %s", BOT_USERNAME, BOT_HAS_MAIN_APP, MINIAPP_SHORT or "-")
+            if PUBLIC_URL:
+                await bot.set_webhook(PUBLIC_URL + WEBHOOK_PATH, secret_token=WEBHOOK_SECRET,
+                                      allowed_updates=dp.resolve_used_update_types())
+                log.info("Webhook: %s | Mini App: %s", PUBLIC_URL + WEBHOOK_PATH, WEBAPP_URL)
+            return
+        except Exception:  # noqa: BLE001
+            log.exception("Ishga tushirishda xato — %s soniyadan keyin qayta uriniladi", delay)
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, 60)
+
+
+async def main() -> None:
+    config_ok = bool(BOT_TOKEN and DATABASE_URL)
+    if not config_ok:
+        log.error("BOT_TOKEN va DATABASE_URL o'zgaruvchilari kerak! Render → Environment bo'limida kiriting.")
     if not ADMIN_IDS:
         log.warning("ADMIN_IDS bo'sh — admin panelga hech kim kira olmaydi!")
     if not MINIAPP_SHORT:
@@ -2039,56 +2063,50 @@ async def main() -> None:
     if not PUBLIC_URL:
         log.warning("WEBHOOK_URL/RENDER_EXTERNAL_URL yo'q — Mini App ochilishi uchun ochiq HTTPS manzil kerak.")
 
-    bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher()
-    dp.message.outer_middleware(AccessMiddleware())
-    dp.callback_query.outer_middleware(AccessMiddleware())
-    dp.include_router(admin_router)  # yangi admin bo'limlari birinchi
-    dp.include_router(router)
-
-    # 1) AVVAL portni ochamiz — Render "port topilmadi" deb deployni yiqitmasin
     app = web.Application()
-    app["bot"] = bot
     app.router.add_get("/", page_health)
-    app.router.add_head("/", page_health)
+    app.router.add_get("/health", page_health)
     app.router.add_get("/app", page_app)
     app.router.add_post("/api/join", api_join)
-    if PUBLIC_URL:
-        SimpleRequestHandler(dp, bot, secret_token=WEBHOOK_SECRET).register(app, path=WEBHOOK_PATH)
-        setup_application(app, dp, bot=bot)
+
+    bot = dp = None
+    if config_ok:
+        bot = Bot(BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        dp = Dispatcher()
+        dp.message.outer_middleware(AccessMiddleware())
+        dp.callback_query.outer_middleware(AccessMiddleware())
+        dp.include_router(admin_router)  # yangi admin bo'limlari birinchi
+        dp.include_router(router)
+        app["bot"] = bot
+        if PUBLIC_URL:
+            SimpleRequestHandler(dp, bot, secret_token=WEBHOOK_SECRET).register(app, path=WEBHOOK_PATH)
+            setup_application(app, dp, bot=bot)
+
+    # AVVAL portni ochamiz — Render "port topilmadi" deb deployni yiqitmasin
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
     log.info("Server %s portda ishga tushdi", PORT)
 
-    sched = keep = None
+    tasks = []
     try:
-        # 2) keyin baza va Telegram
-        await connect_db_with_retry()
-        await load_admin_extras()
-        me = await bot.get_me()
-        BOT_USERNAME = me.username
-        BOT_HAS_MAIN_APP = bool(getattr(me, "has_main_web_app", False))
-        log.info("Bot: @%s | asosiy Mini App: %s | short: %s", BOT_USERNAME, BOT_HAS_MAIN_APP, MINIAPP_SHORT or "-")
-
-        sched = asyncio.create_task(scheduler(bot))
-        keep = asyncio.create_task(keep_alive())
+        if not config_ok:
+            await asyncio.Event().wait()  # sozlama xatosi: log'da ko'rinadi, restart tsikli bo'lmaydi
+        await init_with_retry(bot, dp)
+        tasks = [asyncio.create_task(scheduler(bot)), asyncio.create_task(keep_alive())]
         if PUBLIC_URL:
-            await bot.set_webhook(PUBLIC_URL + WEBHOOK_PATH, secret_token=WEBHOOK_SECRET,
-                                  allowed_updates=dp.resolve_used_update_types(), drop_pending_updates=False)
-            log.info("Webhook: %s | Mini App: %s", PUBLIC_URL + WEBHOOK_PATH, WEBAPP_URL)
             await asyncio.Event().wait()
         else:
             log.info("Polling rejimi")
             await bot.delete_webhook()
             await dp.start_polling(bot)
     finally:
-        for t in (sched, keep):
-            if t:
-                t.cancel()
+        for t in tasks:
+            t.cancel()
         await runner.cleanup()
         await db.close()
-        await bot.session.close()
+        if bot:
+            await bot.session.close()
 
 
 if __name__ == "__main__":
