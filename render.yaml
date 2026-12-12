@@ -1,0 +1,29 @@
+databases:
+  - name: konkurs-db
+    plan: free
+    databaseName: konkurs
+    user: konkurs
+    ipAllowList: []   # faqat Render ichidan ulanadi (xavfsiz)
+
+services:
+  - type: web
+    name: konkurs-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_IDS
+        sync: false
+      - key: MINIAPP_SHORT_NAME
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: konkurs-db
+          property: connectionString

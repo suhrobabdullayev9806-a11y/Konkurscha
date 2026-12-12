@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Konkurs</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{
+  --bg1:#0f1226; --bg2:#1b1f4a; --card:rgba(255,255,255,.07); --line:rgba(255,255,255,.12);
+  --text:#fff; --muted:#aab0d6; --ok:#2ecc71; --bad:#ff4d6d; --warn:#ffb020; --pri:#4f8cff;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:var(--text);
+  background:linear-gradient(160deg,var(--bg1),var(--bg2));overflow:hidden}
+.orb{position:fixed;border-radius:50%;filter:blur(60px);opacity:.45;animation:float 12s ease-in-out infinite}
+.orb.a{width:260px;height:260px;background:#5b6cff;top:-70px;left:-60px}
+.orb.b{width:240px;height:240px;background:#ff4fa3;bottom:-60px;right:-60px;animation-delay:-5s}
+@keyframes float{50%{transform:translate(30px,40px) scale(1.12)}}
+canvas#fx{position:fixed;inset:0;pointer-events:none;z-index:5}
+.wrap{position:relative;z-index:2;height:100%;display:flex;align-items:center;justify-content:center;padding:20px}
+.card{width:100%;max-width:380px;background:var(--card);border:1px solid var(--line);border-radius:28px;padding:30px 22px 24px;
+  text-align:center;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 20px 60px rgba(0,0,0,.35);
+  animation:rise .5s cubic-bezier(.2,.9,.3,1.2) both}
+@keyframes rise{from{opacity:0;transform:translateY(30px) scale(.94)}}
+.icon{width:120px;height:120px;margin:0 auto 18px;position:relative}
+.icon svg{width:100%;height:100%;overflow:visible}
+h1{font-size:22px;margin:6px 0 6px;font-weight:800}
+p{margin:0 0 4px;color:var(--muted);font-size:15px;line-height:1.45}
+.badge{display:inline-block;margin:14px 0 6px;padding:10px 22px;border-radius:999px;font-weight:800;font-size:28px;
+  background:linear-gradient(135deg,#ffd76a,#ff9a3c);color:#3a2300;animation:pop .6s .5s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{from{transform:scale(0);opacity:0}}
+.btn{display:block;width:100%;margin-top:12px;padding:14px;border:0;border-radius:16px;font-size:16px;font-weight:700;color:#fff;
+  background:var(--pri);cursor:pointer;transition:transform .12s}
+.btn:active{transform:scale(.97)}
+.btn.ghost{background:rgba(255,255,255,.1)}
+.btn.ok{background:var(--ok)}
+.chs{margin-top:14px;display:flex;flex-direction:column;gap:8px;animation:fade .6s .4s both}
+@keyframes fade{from{opacity:0;transform:translateY(10px)}}
+.ch{display:flex;align-items:center;justify-content:space-between;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.09);
+  border:1px solid var(--line);color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+.ch span.go{color:var(--pri);font-weight:800}
+.hidden{display:none!important}
+/* spinner */
+.ring{width:84px;height:84px;margin:18px auto;border-radius:50%;border:6px solid rgba(255,255,255,.15);border-top-color:var(--pri);animation:spin 0.9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.step{height:20px;color:var(--muted);font-size:14px;animation:blink 1.4s infinite}
+@keyframes blink{50%{opacity:.45}}
+/* draw animations */
+.circ{stroke-dasharray:314;stroke-dashoffset:314;animation:draw .7s ease forwards}
+.mark{stroke-dasharray:80;stroke-dashoffset:80;animation:draw .5s .55s ease forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.glow-ok{filter:drop-shadow(0 0 14px rgba(46,204,113,.7))}
+.glow-bad{filter:drop-shadow(0 0 14px rgba(255,77,109,.7))}
+.glow-warn{filter:drop-shadow(0 0 14px rgba(255,176,32,.7))}
+.shake{animation:shake .6s .6s both}
+@keyframes shake{10%,90%{transform:translateX(-3px)}20%,80%{transform:translateX(6px)}30%,50%,70%{transform:translateX(-10px)}40%,60%{transform:translateX(10px)}}
+.pulse{animation:pulse 1.8s .9s ease-out infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(46,204,113,.5)}100%{box-shadow:0 0 0 30px rgba(46,204,113,0)}}
+.icon.okc{border-radius:50%}
+</style>
+</head>
+<body>
+<div class="orb a"></div><div class="orb b"></div>
+<canvas id="fx"></canvas>
+<div class="wrap"><div class="card" id="card"></div></div>
+
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try{ tg.setHeaderColor('#0f1226'); tg.setBackgroundColor('#0f1226'); }catch(e){} }
+const card = document.getElementById('card');
+const params = new URLSearchParams(location.search);
+const contest = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || params.get('c') || '';
+const haptic = (t)=>{ try{ tg.HapticFeedback.notificationOccurred(t);}catch(e){} };
+const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const SVG = {
+  ok:`<svg viewBox="0 0 120 120" class="glow-ok"><circle class="circ" cx="60" cy="60" r="50" fill="none" stroke="#2ecc71" stroke-width="8" stroke-linecap="round" transform="rotate(-90 60 60)"/><path class="mark" d="M37 62 L54 79 L84 45" fill="none" stroke="#2ecc71" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  bad:`<svg viewBox="0 0 120 120" class="glow-bad"><circle class="circ" cx="60" cy="60" r="50" fill="none" stroke="#ff4d6d" stroke-width="8" stroke-linecap="round" transform="rotate(-90 60 60)"/><path class="mark" d="M42 42 L78 78 M78 42 L42 78" fill="none" stroke="#ff4d6d" stroke-width="10" stroke-linecap="round"/></svg>`,
+  warn:`<svg viewBox="0 0 120 120" class="glow-warn"><circle class="circ" cx="60" cy="60" r="50" fill="none" stroke="#ffb020" stroke-width="8" stroke-linecap="round" transform="rotate(-90 60 60)"/><path class="mark" d="M60 34 L60 66 M60 82 L60 83" fill="none" stroke="#ffb020" stroke-width="10" stroke-linecap="round"/></svg>`
+};
+
+function loading(){
+  card.innerHTML = `<div class="ring"></div><h1>Tekshirilmoqda…</h1><div class="step" id="st">Obuna tekshirilmoqda</div>`;
+  const msgs=['Obuna tekshirilmoqda','Konkurs ma\'lumotlari olinmoqda','Ro\'yxatga olinmoqda'];
+  let i=0; window._t=setInterval(()=>{ const s=document.getElementById('st'); if(s) s.textContent=msgs[++i%msgs.length]; },1100);
+}
+function stopLoading(){ clearInterval(window._t); }
+
+function view(kind, title, sub, extra=''){
+  stopLoading();
+  const cls = kind==='bad' ? 'shake' : (kind==='ok' ? 'okc pulse' : '');
+  card.innerHTML = `<div class="icon ${cls}">${SVG[kind]}</div><h1>${title}</h1><p>${sub}</p>${extra}`;
+}
+const closeBtn = `<button class="btn ghost" onclick="closeApp()">Yopish</button>`;
+function closeApp(){ if(tg) tg.close(); else history.back(); }
+
+function render(r){
+  if(r.status==='joined'){
+    view('ok','Muvaffaqiyatli qatnashildi! 🎉',
+      esc(r.channel||'')+' konkursida ishtirok etmoqdasiz.',
+      `<div class="badge">№ ${r.seq}</div><p>Jami ishtirokchilar: <b>${r.count}</b></p><button class="btn ok" onclick="closeApp()">Ajoyib!</button>`);
+    haptic('success'); setTimeout(confetti,350);
+  } else if(r.status==='already'){
+    view('warn','Siz allaqachon qatnashgansiz','Sizning raqamingiz:',
+      `<div class="badge">№ ${r.seq}</div>${closeBtn}`);
+    haptic('warning');
+  } else if(r.status==='not_subscribed'){
+    const list = (r.channels||[]).map(c=>`<div class="ch" data-u="${esc(c.url||'')}"><span>📣 ${esc(c.title)}</span><span class="go">Obuna ›</span></div>`).join('');
+    view('bad','Qatnashilmadi ❌','Majburiy obunadan o\'tilmagan. Quyidagi kanallarga obuna bo\'ling va qayta tekshiring.',
+      `<div class="chs">${list}</div><button class="btn" onclick="start()">🔄 Qayta tekshirish</button>`);
+    haptic('error');
+  } else if(r.status==='ended'){
+    view('warn','Konkurs yakunlangan','Bu konkursda qatnashish muddati tugagan.', closeBtn);
+    haptic('warning');
+  } else if(r.status==='not_found'){
+    view('bad','Konkurs topilmadi','Havola eskirgan yoki konkurs o\'chirilgan.', closeBtn);
+    haptic('error');
+  } else if(r.status==='banned'){
+    view('bad','Siz bloklangansiz','Admin sizni botdan foydalanishdan cheklagan.', closeBtn);
+    haptic('error');
+  } else if(r.status==='maintenance'){
+    view('warn','Texnik ishlar','Bot vaqtincha ishlamayapti. Birozdan so\'ng qayta urinib ko\'ring.', closeBtn);
+    haptic('warning');
+  } else if(r.status==='unauthorized'){
+    view('bad','Xatolik','Ilovani Telegram ichida oching.', closeBtn);
+  } else {
+    view('bad','Xatolik yuz berdi','Birozdan so\'ng qayta urinib ko\'ring.', `<button class="btn" onclick="start()">🔄 Qayta urinish</button>`);
+    haptic('error');
+  }
+}
+card.addEventListener('click',e=>{const el=e.target.closest('.ch'); if(el) openCh(el.dataset.u);});
+function openCh(u){ if(!u) return; if(tg && u.startsWith('https://t.me/')) tg.openTelegramLink(u); else window.open(u,'_blank'); }
+
+async function start(){
+  loading();
+  const t0 = Date.now();
+  try{
+    const res = await fetch('/api/join',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({initData: tg ? tg.initData : '', contest})});
+    const r = await res.json();
+    const wait = Math.max(0, 1400-(Date.now()-t0)); // effekt ko'rinishi uchun kichik pauza
+    setTimeout(()=>render(r), wait);
+  }catch(e){ render({status:'error'}); }
+}
+
+/* ---------- konfetti ---------- */
+function confetti(){
+  const c=document.getElementById('fx'), ctx=c.getContext('2d'), dpr=window.devicePixelRatio||1;
+  c.width=innerWidth*dpr; c.height=innerHeight*dpr; ctx.scale(dpr,dpr);
+  const colors=['#ffd76a','#ff4fa3','#4f8cff','#2ecc71','#ff9a3c','#b86bff'];
+  const P=[...Array(160)].map(()=>({x:innerWidth/2,y:innerHeight*0.38,
+    vx:(Math.random()-.5)*16,vy:-Math.random()*15-4,g:.35+Math.random()*.2,
+    w:6+Math.random()*7,h:8+Math.random()*10,r:Math.random()*6,vr:(Math.random()-.5)*.4,
+    col:colors[(Math.random()*colors.length)|0],life:0}));
+  let f=0;
+  (function loop(){
+    ctx.clearRect(0,0,innerWidth,innerHeight);
+    P.forEach(p=>{p.vy+=p.g;p.vx*=.992;p.x+=p.vx;p.y+=p.vy;p.r+=p.vr;
+      ctx.save();ctx.translate(p.x,p.y);ctx.rotate(p.r);ctx.globalAlpha=Math.max(0,1-f/200);
+      ctx.fillStyle=p.col;ctx.fillRect(-p.w/2,-p.h/2,p.w,p.h);ctx.restore();});
+    if(++f<210) requestAnimationFrame(loop); else ctx.clearRect(0,0,innerWidth,innerHeight);
+  })();
+}
+
+if(!tg || !tg.initData){
+  view('bad','Telegram kerak','Bu ilovani faqat Telegram ichida ochish mumkin.', '');
+} else { start(); }
+</script>
+</body>
+</html>
